@@ -1,0 +1,28 @@
+- name: Test the running app like a visitor would
+  hosts: all
+  gather_facts: false
+
+  vars_files:
+    - "vars/{{ deploy_env }}.yml"
+
+  vars:
+    ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
+
+  tasks:
+    - name: Open the home page
+      ansible.builtin.uri:
+        url: "http://localhost:{{ app_port }}/"
+        return_content: true
+      register: home
+
+    - name: Open the health page
+      ansible.builtin.uri:
+        url: "http://localhost:{{ app_port }}/health"
+        return_content: true
+      register: health
+
+    - name: Check what the pages say
+      ansible.builtin.assert:
+        that:
+          - "'2 + 3 = 5' in home.content"
+          - health.content == "OK"

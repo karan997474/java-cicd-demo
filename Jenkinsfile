@@ -1,5 +1,42 @@
+// Sends one message to Slack. A Slack problem never fails the build.
+def sendSlack(String text) {
+    withCredentials([string(credentialsId: 'slack-webhook', variable: 'SLACK_URL')]) {
+        withEnv(["SLACK_TEXT=${text}"]) {
+            sh '''
+                printf '{"text": "%s"}' "$SLACK_TEXT" |
+                curl -sS -f --max-time 15 -H 'Content-Type: application/json' --data @- "$SLACK_URL" ||
+                echo "Could not send the Slack alert"
+            '''
+        }
+    }
+}
+
+// Runs one Ansible playbook on the AWS server, for staging or production.
+def runPlaybook(String playbook, String target) {
+    withCredentials([
+        usernamePassword(credentialsId: 'nexus-login', usernameVariable: 'NEXUS_USR', passwordVariable: 'NEXUS_PSW'),
+        sshUserPrivateKey(credentialsId: 'ec2-key', keyFileVariable: 'SSH_KEY'),
+        string(credentialsId: 'ec2-host', variable: 'EC2_HOST')
+    ]) {
+        withEnv(["PLAYBOOK=${playbook}", "TARGET=${target}"]) {
+            sh '''
+                ansible-playbook "ansible/$PLAYBOOK" \
+                    -i "$EC2_HOST," \
+                    -u ubuntu \
+                    --private-key "$SSH_KEY" \
+                    -e deploy_env="$TARGET" \
+                    -e app_version="1.0.$BUILD_NUMBER"
+            '''
+        }
+    }
+}
+
 pipeline {
     agent any
+
+    options {
+        disableConcurrentBuilds()
+    }
 
     tools {
         maven 'maven3'
@@ -72,38 +109,44 @@ pipeline {
             }
         }
 
-        stage('Deploy to AWS') {
+        stage('Deploy to Staging') {
             when { not { triggeredBy 'TimerTrigger' } }
-            environment {
-                NEXUS = credentials('nexus-login')
-                EC2_HOST = credentials('ec2-host')
-            }
             steps {
-                withCredentials([sshUserPrivateKey(credentialsId: 'ec2-key', keyFileVariable: 'SSH_KEY')]) {
-                    sh '''
-                        ansible-playbook ansible/deploy.yml \
-                            -i "$EC2_HOST," \
-                            -u ubuntu \
-                            --private-key "$SSH_KEY" \
-                            -e app_version=1.0.$BUILD_NUMBER
-                    '''
+                runPlaybook('deploy.yml', 'staging')
+            }
+        }
+
+        stage('Integration Test') {
+            when { not { triggeredBy 'TimerTrigger' } }
+            steps {
+                runPlaybook('integration-test.yml', 'staging')
+            }
+        }
+
+        stage('Approve Production') {
+            when { not { triggeredBy 'TimerTrigger' } }
+            steps {
+                sendSlack(":raised_hand: ${env.JOB_NAME} build #${env.BUILD_NUMBER} works on staging. <${env.BUILD_URL}input/|Approve or reject it>")
+                timeout(time: 1, unit: 'HOURS') {
+                    input message: 'It works on staging. Put this version live?', ok: 'Deploy to production'
                 }
+            }
+        }
+
+        stage('Deploy to Production') {
+            when { not { triggeredBy 'TimerTrigger' } }
+            steps {
+                runPlaybook('deploy.yml', 'production')
             }
         }
     }
 
     post {
         always {
-            withCredentials([string(credentialsId: 'slack-webhook', variable: 'SLACK_URL')]) {
-                withEnv(["RESULT=${currentBuild.currentResult}"]) {
-                    sh '''
-                        if [ "$RESULT" = "SUCCESS" ]; then ICON=":white_check_mark:"; else ICON=":x:"; fi
-                        printf '{"text": "%s %s build #%s: *%s* - <%s|Open build>"}' \
-                            "$ICON" "$JOB_NAME" "$BUILD_NUMBER" "$RESULT" "$BUILD_URL" |
-                        curl -sS -f --max-time 15 -H 'Content-Type: application/json' --data @- "$SLACK_URL" ||
-                        echo "Could not send the Slack alert"
-                    '''
-                }
+            script {
+                def result = currentBuild.currentResult
+                def icon = result == 'SUCCESS' ? ':white_check_mark:' : result == 'ABORTED' ? ':no_entry_sign:' : ':x:'
+                sendSlack("${icon} ${env.JOB_NAME} build #${env.BUILD_NUMBER}: *${result}* - <${env.BUILD_URL}|Open build>")
             }
         }
     }

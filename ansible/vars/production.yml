@@ -1,0 +1,3 @@
+# Production: the real website
+service_name: java-cicd-demo
+app_port: 8080
