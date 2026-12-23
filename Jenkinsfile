@@ -50,5 +50,24 @@ pipeline {
                 archiveArtifacts artifacts: 'target/*.jar', fingerprint: true
             }
         }
+
+        stage('Publish to Nexus') {
+            environment {
+                NEXUS = credentials('nexus-login')
+            }
+            steps {
+                sh '''
+                    mvn -B -s ci-settings.xml \
+                        org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
+                        -Durl=http://nexus:8081/repository/maven-releases/ \
+                        -DrepositoryId=nexus \
+                        -Dfile=target/java-cicd-demo-1.0.0.jar \
+                        -DgroupId=com.example \
+                        -DartifactId=java-cicd-demo \
+                        -Dversion=1.0.$BUILD_NUMBER \
+                        -Dpackaging=jar
+                '''
+            }
+        }
     }
 }
