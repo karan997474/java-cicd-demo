@@ -2,9 +2,12 @@
   hosts: all
   become: true
 
+  vars_files:
+    - "vars/{{ deploy_env }}.yml"
+
   vars:
     app_name: java-cicd-demo
-    app_dir: /opt/java-cicd-demo
+    app_dir: "/opt/{{ service_name }}"
     nexus_url: http://nexus:8081/repository/maven-releases
     downloaded_jar: "{{ playbook_dir }}/../target/{{ app_name }}-{{ app_version }}.jar"
     ansible_ssh_common_args: "-o StrictHostKeyChecking=accept-new"
@@ -49,7 +52,7 @@
 
     - name: Describe the app as a service
       ansible.builtin.copy:
-        dest: "/etc/systemd/system/{{ app_name }}.service"
+        dest: "/etc/systemd/system/{{ service_name }}.service"
         mode: "0644"
         content: |
           [Unit]
@@ -58,7 +61,7 @@
 
           [Service]
           User=javaapp
-          ExecStart=/usr/bin/java -Xmx256m -jar {{ app_dir }}/app.jar 8080
+          ExecStart=/usr/bin/java -Xmx256m -jar {{ app_dir }}/app.jar {{ app_port }}
           Restart=on-failure
 
           [Install]
@@ -67,7 +70,7 @@
 
     - name: Start the app now and after every reboot
       ansible.builtin.systemd_service:
-        name: "{{ app_name }}"
+        name: "{{ service_name }}"
         state: started
         enabled: true
         daemon_reload: true
@@ -77,7 +80,7 @@
 
     - name: Check that the app is healthy
       ansible.builtin.uri:
-        url: http://localhost:8080/health
+        url: "http://localhost:{{ app_port }}/health"
         return_content: true
       register: health
       until: health.status == 200 and health.content == "OK"
@@ -87,6 +90,6 @@
   handlers:
     - name: Restart app
       ansible.builtin.systemd_service:
-        name: "{{ app_name }}"
+        name: "{{ service_name }}"
         state: restarted
         daemon_reload: true
