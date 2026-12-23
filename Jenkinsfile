@@ -91,4 +91,20 @@ pipeline {
             }
         }
     }
+
+    post {
+        always {
+            withCredentials([string(credentialsId: 'slack-webhook', variable: 'SLACK_URL')]) {
+                withEnv(["RESULT=${currentBuild.currentResult}"]) {
+                    sh '''
+                        if [ "$RESULT" = "SUCCESS" ]; then ICON=":white_check_mark:"; else ICON=":x:"; fi
+                        printf '{"text": "%s %s build #%s: *%s* - <%s|Open build>"}' \
+                            "$ICON" "$JOB_NAME" "$BUILD_NUMBER" "$RESULT" "$BUILD_URL" |
+                        curl -sS -f --max-time 15 -H 'Content-Type: application/json' --data @- "$SLACK_URL" ||
+                        echo "Could not send the Slack alert"
+                    '''
+                }
+            }
+        }
+    }
 }
