@@ -7,6 +7,7 @@ pipeline {
      
     triggers {
         pollSCM('H/2 * * * *')
+        cron('TZ=Asia/Kolkata\nH 21 * * *')
     }
 
 
@@ -52,6 +53,7 @@ pipeline {
         }
 
         stage('Publish to Nexus') {
+            when { not { triggeredBy 'TimerTrigger' } }
             environment {
                 NEXUS = credentials('nexus-login')
             }
@@ -71,6 +73,7 @@ pipeline {
         }
 
         stage('Deploy to AWS') {
+            when { not { triggeredBy 'TimerTrigger' } }
             environment {
                 NEXUS = credentials('nexus-login')
                 EC2_HOST = credentials('ec2-host')
