@@ -69,5 +69,23 @@ pipeline {
                 '''
             }
         }
+
+        stage('Deploy to AWS') {
+            environment {
+                NEXUS = credentials('nexus-login')
+                EC2_HOST = credentials('ec2-host')
+            }
+            steps {
+                withCredentials([sshUserPrivateKey(credentialsId: 'ec2-key', keyFileVariable: 'SSH_KEY')]) {
+                    sh '''
+                        ansible-playbook ansible/deploy.yml \
+                            -i "$EC2_HOST," \
+                            -u ubuntu \
+                            --private-key "$SSH_KEY" \
+                            -e app_version=1.0.$BUILD_NUMBER
+                    '''
+                }
+            }
+        }
     }
 }
